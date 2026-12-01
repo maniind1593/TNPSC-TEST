@@ -48,7 +48,7 @@ Rules: factual and unambiguous; one correct answer; plausible distractors; no re
 
 async function askGemini(prompt) {
   if (!GEMINI_KEY) throw new Error("GEMINI_API_KEY is missing");
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`, {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${GEMINI_KEY}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.35 } })
   });
