@@ -69,7 +69,7 @@ async function askOpenAI(prompt) {
 }
 
 function parseQuestionResponse(raw, expected) {
-  const cleaned = String(raw || "").replace(/^\uFEFF/, "").replace(/^\`\`\`(?:json)?\\s*/i, "").replace(/\\s*\`\`\`$/, "").trim();
+  const cleaned = String(raw || "").replace(/^\uFEFF/, "").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
   const parsed = JSON.parse(cleaned);
   if (!Array.isArray(parsed.questions) || parsed.questions.length !== expected) {
     throw new Error(`AI returned ${parsed.questions?.length ?? 0} questions; expected ${expected}`);
@@ -121,7 +121,7 @@ async function generateQuestions(exam, language) {
         const opts = q.options.map(o => ({ ta: String(o?.ta || "").trim(), en: String(o?.en || "").trim() }));
         if (opts.some(o => !o.ta || !o.en)) throw new Error("Each option must include Tamil and English text");
         counts[q.section]++;
-        const fingerprint = hash(`${exam}|${language}|${q.question_ta.trim().toLowerCase().replace(/\\s+/g, " ")}|${q.question_en.trim().toLowerCase().replace(/\\s+/g, " ")}`);
+        const fingerprint = hash(`${exam}|${language}|${q.question_ta.trim().toLowerCase().replace(/\s+/g, " ")}|${q.question_en.trim().toLowerCase().replace(/\s+/g, " ")}`);
         rows.push({
           exam, language, section: q.section,
           question_ta: q.question_ta.trim(), question_en: q.question_en.trim(),
