@@ -48,13 +48,26 @@ Rules: factual and unambiguous; one correct answer; plausible distractors; no re
 
 async function askGemini(prompt) {
   if (!GEMINI_KEY) throw new Error("GEMINI_API_KEY is missing");
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${GEMINI_KEY}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.35, maxOutputTokens: 8192 } })
-  });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error?.message || "Gemini request failed");
-  return data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${GEMINI_KEY}`;
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetch(endpoint, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.35, maxOutputTokens: 8192 } })
+      });
+      const data = await r.json();
+      if (r.ok) return data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
+      const error = new Error(data.error?.message || "Gemini request failed");
+      if (![429, 500, 502, 503, 504].includes(r.status)) throw error;
+      lastError = error;
+    } catch (error) {
+      lastError = error;
+      if (!/fetch failed|network|timeout/i.test(error.message) && !/high demand|overload|temporarily unavailable/i.test(error.message)) throw error;
+    }
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1000 * (2 ** attempt)));
+  }
+  throw lastError || new Error("Gemini request failed after retries");
 }
 
 async function askOpenAI(prompt) {
