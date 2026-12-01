@@ -61,8 +61,11 @@ set search_path = public
 as $$
 declare
   v_set public.daily_quiz_sets%rowtype;
-  v_ids uuid[];
-  v_id uuid;
+  v_ids uuid[] := array[]::uuid[];
+  v_part uuid[];
+  v_need_gs integer;
+  v_need_language integer := 0;
+  v_need_aptitude integer := 5;
 begin
   if p_exam not in ('group1','group2','group4') or p_language not in ('tamil','english') then
     raise exception 'Invalid exam or language';
@@ -79,14 +82,40 @@ begin
     return jsonb_build_object('set_id',v_set.id,'question_ids',to_jsonb(v_set.question_ids),'existing',true);
   end if;
 
-  select array_agg(id order by random()) into v_ids
-    from (select id from public.daily_quiz_questions
-          where exam=p_exam and language=p_language and reserved_set_id is null
-          order by created_at, id limit 40) q;
-
-  if coalesce(cardinality(v_ids),0) <> 40 then
-    raise exception 'QUESTION_POOL_LOW';
+  if p_exam = 'group1' then
+    v_need_gs := 35;
+  else
+    v_need_gs := 15;
+    v_need_language := 20;
   end if;
+
+  select array_agg(id) into v_part from (
+    select id from public.daily_quiz_questions
+    where exam=p_exam and language=p_language and section='gs' and reserved_set_id is null
+    order by random() limit v_need_gs
+  ) gs;
+  if coalesce(cardinality(v_part),0) <> v_need_gs then raise exception 'QUESTION_POOL_LOW: gs'; end if;
+  v_ids := v_ids || v_part;
+
+  if v_need_language > 0 then
+    select array_agg(id) into v_part from (
+      select id from public.daily_quiz_questions
+      where exam=p_exam and language=p_language and section='language' and reserved_set_id is null
+      order by random() limit v_need_language
+    ) lang;
+    if coalesce(cardinality(v_part),0) <> v_need_language then raise exception 'QUESTION_POOL_LOW: language'; end if;
+    v_ids := v_ids || v_part;
+  end if;
+
+  select array_agg(id) into v_part from (
+    select id from public.daily_quiz_questions
+    where exam=p_exam and language=p_language and section='aptitude' and reserved_set_id is null
+    order by random() limit v_need_aptitude
+  ) apt;
+  if coalesce(cardinality(v_part),0) <> v_need_aptitude then raise exception 'QUESTION_POOL_LOW: aptitude'; end if;
+  v_ids := v_ids || v_part;
+
+  if coalesce(cardinality(v_ids),0) <> 40 then raise exception 'QUESTION_POOL_LOW'; end if;
 
   insert into public.daily_quiz_sets(exam,language,quiz_date,question_ids)
   values(p_exam,p_language,p_quiz_date,v_ids)
