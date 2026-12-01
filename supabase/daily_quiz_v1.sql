@@ -29,9 +29,18 @@ create table if not exists public.daily_quiz_sets (
   check (cardinality(question_ids)=40)
 );
 
-alter table public.daily_quiz_questions
-  add constraint daily_quiz_questions_reserved_set_fk
-  foreign key (reserved_set_id) references public.daily_quiz_sets(id) on delete set null;
+do $
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'daily_quiz_questions_reserved_set_fk'
+      and conrelid = 'public.daily_quiz_questions'::regclass
+  ) then
+    alter table public.daily_quiz_questions
+      add constraint daily_quiz_questions_reserved_set_fk
+      foreign key (reserved_set_id) references public.daily_quiz_sets(id) on delete set null;
+  end if;
+end $;
 
 create table if not exists public.daily_quiz_attempts (
   id uuid primary key default gen_random_uuid(),
