@@ -50,7 +50,7 @@ async function askGemini(prompt) {
   if (!GEMINI_KEY) throw new Error("GEMINI_API_KEY is missing");
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${GEMINI_KEY}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.35 } })
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.35, maxOutputTokens: 8192 } })
   });
   const data = await r.json();
   if (!r.ok) throw new Error(data.error?.message || "Gemini request failed");
@@ -61,53 +61,86 @@ async function askOpenAI(prompt) {
   if (!OPENAI_KEY) throw new Error("OPENAI_API_KEY is missing");
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${OPENAI_KEY}` },
-    body: JSON.stringify({ model: "gpt-4.1-mini", temperature: 0.35, response_format: { type: "json_object" }, messages: [{ role: "user", content: prompt }] })
+    body: JSON.stringify({ model: "gpt-4.1-mini", temperature: 0.35, max_completion_tokens: 8192, response_format: { type: "json_object" }, messages: [{ role: "user", content: prompt }] })
   });
   const data = await r.json();
   if (!r.ok) throw new Error(data.error?.message || "OpenAI request failed");
   return data.choices?.[0]?.message?.content || "";
 }
 
+function parseQuestionResponse(raw, expected) {
+  const cleaned = String(raw || "").replace(/^\uFEFF/, "").replace(/^\`\`\`(?:json)?\\s*/i, "").replace(/\\s*\`\`\`$/, "").trim();
+  const parsed = JSON.parse(cleaned);
+  if (!Array.isArray(parsed.questions) || parsed.questions.length !== expected) {
+    throw new Error(`AI returned ${parsed.questions?.length ?? 0} questions; expected ${expected}`);
+  }
+  return parsed.questions;
+}
+
+async function requestQuestionBatch(prompt, expected) {
+  let geminiError;
+  try {
+    const raw = await askGemini(prompt);
+    return { questions: parseQuestionResponse(raw, expected), provider: "gemini" };
+  } catch (error) {
+    geminiError = error;
+  }
+  try {
+    const raw = await askOpenAI(prompt);
+    return { questions: parseQuestionResponse(raw, expected), provider: "openai" };
+  } catch (openaiError) {
+    throw new Error(`AI batch failed (expected ${expected}). Gemini: ${geminiError.message}; OpenAI: ${openaiError.message}`);
+  }
+}
+
 async function generateQuestions(exam, language) {
   const plan = poolPlan(exam);
-  const prompt = buildPrompt(exam, language, plan);
-  let raw, provider = "gemini";
-  try {
-    raw = await askGemini(prompt);
-  } catch (geminiError) {
-    provider = "openai";
-    try { raw = await askOpenAI(prompt); }
-    catch (openaiError) {
-      throw new Error(`AI generation failed. Gemini: ${geminiError.message}; OpenAI: ${openaiError.message}`);
+  const rows = [];
+  const providers = new Set();
+  const counts = Object.fromEntries(plan.map(p => [p.section, 0]));
+
+  // Smaller batches avoid provider output-token limits truncating a 100-question response.
+  for (const sectionPlan of plan) {
+    for (let remaining = sectionPlan.count; remaining > 0; ) {
+      const batchCount = Math.min(20, remaining);
+      const batchPlan = [{ section: sectionPlan.section, count: batchCount }];
+      const prompt = buildPrompt(exam, language, batchPlan);
+      const batch = await requestQuestionBatch(prompt, batchCount);
+      providers.add(batch.provider);
+
+      for (const q of batch.questions) {
+        if (q.section !== sectionPlan.section) throw new Error(`AI returned wrong section; expected ${sectionPlan.section}`);
+        if (typeof q.question_ta !== "string" || !q.question_ta.trim() ||
+            typeof q.question_en !== "string" || !q.question_en.trim() ||
+            !Array.isArray(q.options) || q.options.length !== 4 ||
+            !Number.isInteger(q.answer_index) || q.answer_index < 0 || q.answer_index > 3 ||
+            typeof q.explanation_ta !== "string" || !q.explanation_ta.trim() ||
+            typeof q.explanation_en !== "string" || !q.explanation_en.trim()) {
+          throw new Error("AI returned an invalid question structure");
+        }
+        const opts = q.options.map(o => ({ ta: String(o?.ta || "").trim(), en: String(o?.en || "").trim() }));
+        if (opts.some(o => !o.ta || !o.en)) throw new Error("Each option must include Tamil and English text");
+        counts[q.section]++;
+        const fingerprint = hash(`${exam}|${language}|${q.question_ta.trim().toLowerCase().replace(/\\s+/g, " ")}|${q.question_en.trim().toLowerCase().replace(/\\s+/g, " ")}`);
+        rows.push({
+          exam, language, section: q.section,
+          question_ta: q.question_ta.trim(), question_en: q.question_en.trim(),
+          options: opts, answer_index: q.answer_index,
+          explanation_ta: q.explanation_ta.trim(), explanation_en: q.explanation_en.trim(),
+          fingerprint
+        });
+      }
+      remaining -= batchCount;
     }
   }
-  const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
-  if (!Array.isArray(parsed.questions) || parsed.questions.length !== 100) throw new Error("AI must return exactly 100 questions");
-  const counts = Object.fromEntries(plan.map(p => [p.section, 0]));
-  const rows = [];
-  for (const q of parsed.questions) {
-    if (!counts.hasOwnProperty(q.section)) throw new Error("AI returned an invalid section");
-    if (typeof q.question_ta !== "string" || typeof q.question_en !== "string" ||
-        !Array.isArray(q.options) || q.options.length !== 4 ||
-        !Number.isInteger(q.answer_index) || q.answer_index < 0 || q.answer_index > 3 ||
-        !q.explanation_ta || !q.explanation_en) throw new Error("AI returned an invalid question structure");
-    const opts = q.options.map(o => ({ ta: String(o.ta || ""), en: String(o.en || "") }));
-    if (opts.some(o => !o.ta || !o.en)) throw new Error("Each option must include Tamil and English text");
-    counts[q.section]++;
-    const fingerprint = hash(`${exam}|${language}|${q.question_ta.trim().toLowerCase().replace(/\s+/g, " ")}|${q.question_en.trim().toLowerCase().replace(/\s+/g, " ")}`);
-    rows.push({
-      exam, language, section: q.section,
-      question_ta: q.question_ta.trim(), question_en: q.question_en.trim(),
-      options: opts, answer_index: q.answer_index,
-      explanation_ta: String(q.explanation_ta), explanation_en: String(q.explanation_en),
-      fingerprint
-    });
-  }
+
+  if (rows.length !== 100) throw new Error(`AI generated ${rows.length} questions; expected 100`);
   for (const p of plan) if (counts[p.section] !== p.count) throw new Error(`AI section count mismatch for ${p.section}`);
+
   await db("daily_quiz_questions?on_conflict=exam,language,fingerprint", {
     method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, body: JSON.stringify(rows)
   });
-  return { provider, generated: rows.length };
+  return { provider: [...providers].join("+"), generated: rows.length };
 }
 
 async function ensurePool(exam, language) {
