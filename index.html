@@ -4314,7 +4314,7 @@
       var data=await api({action:"today",exam:selectedExam,language:language});
       setId=data.set_id;storageKey="tnpsc_daily_ai_v1_"+selectedExam+"_"+language+"_"+data.date;
       $("dailyQuizDate").textContent="Date: "+data.date+" • India time";
-      questions=data.questions.map(function(q){return {id:q.id,subject:q.section==="gs"?"General Studies":q.section==="language"?(language==="english"?"General English":"பொது தமிழ் / General Tamil"):"Aptitude",ta:q.question_ta,en:q.question_en,options:q.options.map(function(o){return [o.ta,o.en];})};});
+      questions=data.questions.map(function(q){return {id:q.id,subject:q.subject|| (q.section==="gs"?"General Studies":q.section==="language"?(language==="english"?"General English":"பொது தமிழ் / General Tamil"):"Aptitude"),ta:q.question_ta,en:q.question_en,options:q.options.map(function(o){return [o.ta,o.en];})};});
       var saved=null;try{saved=JSON.parse(localStorage.getItem(storageKey)||"null");}catch(e){}
       if(saved&&saved.submitted&&Array.isArray(saved.questions)){
         questions=saved.questions;answers=saved.answers||{};submitted=true;renderQuestions();showResults(saved.score);return;
