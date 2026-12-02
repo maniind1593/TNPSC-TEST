@@ -173,7 +173,7 @@ async function getToday(exam, language) {
     method: "POST", body: JSON.stringify({ p_exam: exam, p_language: language, p_quiz_date: date })
   });
   const ids = claimed.question_ids || [];
-  const questions = await db(`daily_quiz_questions?id=in.(${ids.join(",")})&select=id,section,question_ta,question_en,options`);
+  const questions = await db(`daily_quiz_questions?id=in.(${ids.join(",")})&select=id,section,subject,question_ta,question_en,options`);
   const ordered = ids.map(id => questions.find(q => q.id === id)).filter(Boolean);
   if (ordered.length !== 40) throw new Error("Daily question set could not be loaded");
   return { date, set_id: claimed.set_id, exam, language, questions: ordered };
