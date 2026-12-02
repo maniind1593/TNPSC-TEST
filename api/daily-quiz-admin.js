@@ -101,6 +101,9 @@ export default async function handler(req,res) {
    }
   }
   if(rows.length!==total) throw new Error("Some generated questions were duplicates; retry with a different count or subject.");
+  const fpList=rows.map(x=>x.fingerprint).join(",");
+  const existing=await rest("daily_quiz_questions?exam=eq."+exam+"&language=eq."+language+"&fingerprint=in.("+fpList+")&select=fingerprint");
+  if(existing.length) throw new Error("Some questions already exist in the question bank. Generate again; duplicates were not added.");
   await rest("daily_quiz_questions?on_conflict=exam,language,fingerprint",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify(rows)});
   return json(res,200,{ok:true,generated:rows.length,total,subjects:clean,providers:[...providerUsed]});
  } catch(e) { return json(res, String(e.message).includes("Admin session")||String(e.message).includes("admin_users")?401:500,{error:e.message||"Generation failed"}); }
