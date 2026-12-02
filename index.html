@@ -882,6 +882,29 @@
 
     <!-- TAB 2: AI SUBJECT-WISE QUESTION GENERATOR & APPROVAL QUEUE -->
     <div id="admTabPanel2" class="hidden space-y-5">
+    <div id="dailyQuizAdminGenerator" class="soft-card p-4 sm:p-5 space-y-3">
+      <div><h3 class="font-extrabold text-base">Daily Quiz — Subject-wise AI Question Bank</h3>
+      <p class="text-xs opacity-80">Subject வாரியாக எண்ணிக்கை கொடுத்து அதிகபட்சம் 100 கேள்விகள் generate செய்யலாம். Admin login + AI Providers setup அவசியம்.</p></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <label class="text-xs font-bold">Exam<select id="dqAdminExam" class="block w-full p-2 mt-1"><option value="group1">Group I</option><option value="group2">Group II / IIA</option><option value="group4">Group IV / VAO</option></select></label>
+        <label class="text-xs font-bold">Language<select id="dqAdminLanguage" class="block w-full p-2 mt-1"><option value="tamil">Tamil</option><option value="english">English (Group II only)</option></select></label>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2" id="dqAdminSubjectCounts">
+        <label class="text-xs font-semibold">History<input data-subject="History & Indian National Movement" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">Indian Polity<input data-subject="Indian Polity" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">Geography<input data-subject="Geography" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">Indian Economy<input data-subject="Indian Economy" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">General Science<input data-subject="General Science" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">Aptitude & Mental Ability<input data-subject="Aptitude & Mental Ability" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">General Tamil<input data-subject="General Tamil" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">General English<input data-subject="General English" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+        <label class="text-xs font-semibold">Current Affairs<input data-subject="Current Affairs" type="number" min="0" max="100" value="0" class="dq-count block w-full p-2 mt-1"></label>
+      </div>
+      <div class="flex items-center justify-between text-sm font-extrabold"><span id="dqAdminCountStatus">Total: 0 / 100</span><span class="text-xs opacity-70">0–100 questions</span></div>
+      <button type="button" id="dqAdminGenerateBtn" class="btn-primary w-full py-3">Generate Subject-wise Questions</button>
+      <div id="dqAdminGenerateStatus" class="text-xs font-bold" role="status"></div>
+    </div>
+
       <div class="soft-card p-4 sm:p-5">
         <h3 class="font-extrabold text-base mb-1">Subject-Wise AI Question Generator</h3>
         <p class="text-xs opacity-80 mb-4">
@@ -1076,6 +1099,7 @@
     ghToken: ""
   };
   var activeSupabaseSession = null;
+  window.tnpscDailyQuizAdminAuth = function() { return { token: activeSupabaseSession && activeSupabaseSession.access_token || "", anonKey: getRuntimeConfig().supabaseKey || "" }; };
 
   function g(id) {
     return document.getElementById(id);
@@ -4205,6 +4229,32 @@
       initSplashScreen(true);
     }
   });
+})();
+</script>
+
+<script>
+(function(){
+  var box=document.getElementById("dqAdminSubjectCounts"); if(!box)return;
+  function total(){return Array.from(box.querySelectorAll(".dq-count")).reduce(function(n,x){return n+Math.max(0,Number(x.value)||0);},0);}
+  function refresh(){var n=total(),s=document.getElementById("dqAdminCountStatus");s.textContent="Total: "+n+" / 100";s.className="text-sm font-extrabold "+(n>100?"text-red-700":"text-slate-800");}
+  box.addEventListener("input",refresh);
+  document.getElementById("dqAdminExam").addEventListener("change",function(){var lang=document.getElementById("dqAdminLanguage");lang.disabled=this.value!=="group2";if(lang.disabled)lang.value="tamil";});
+  document.getElementById("dqAdminGenerateBtn").addEventListener("click",async function(){
+    var status=document.getElementById("dqAdminGenerateStatus"),btn=this,n=total();
+    if(n<1||n>100){status.textContent="குறைந்தது 1, அதிகபட்சம் 100 கேள்விகள் மட்டும்.";status.className="text-xs font-bold text-red-700";return;}
+    var auth=window.tnpscDailyQuizAdminAuth?window.tnpscDailyQuizAdminAuth():{};
+    if(!auth.token||!auth.anonKey){status.textContent="Admin login session கிடைக்கவில்லை. மீண்டும் Admin login செய்யவும்.";status.className="text-xs font-bold text-red-700";return;}
+    var subjects=Array.from(box.querySelectorAll(".dq-count")).map(function(x){return {subject:x.dataset.subject,count:Number(x.value)||0};}).filter(function(x){return x.count>0;});
+    btn.disabled=true;status.textContent="AI providers மூலம் கேள்விகள் உருவாகின்றன…";status.className="text-xs font-bold text-blue-700";
+    try{
+      var r=await fetch("/api/daily-quiz-admin",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+auth.token},body:JSON.stringify({anon_key:auth.anonKey,exam:document.getElementById("dqAdminExam").value,language:document.getElementById("dqAdminLanguage").value,subjects:subjects})});
+      var d=await r.json().catch(function(){return {};});if(!r.ok)throw new Error(d.error||"Generation failed");
+      status.textContent="✓ "+d.generated+" கேள்விகள் சேர்க்கப்பட்டன. Providers: "+d.providers.join(", ")+". Daily quiz pool-ல் பயன்படுத்தப்படும்.";
+      status.className="text-xs font-bold text-emerald-700";
+    }catch(e){status.textContent="பிழை: "+e.message;status.className="text-xs font-bold text-red-700";}
+    finally{btn.disabled=false;}
+  });
+  refresh();
 })();
 </script>
 
